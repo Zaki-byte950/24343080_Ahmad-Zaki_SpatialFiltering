@@ -1,0 +1,132 @@
+import cv2
+import numpy as np
+import matplotlib.pyplot as plt
+import time
+import pandas as pd
+from skimage.metrics import peak_signal_noise_ratio as psnr
+from skimage.metrics import mean_squared_error as mse
+from skimage.metrics import structural_similarity as ssim
+from scipy.ndimage import minimum_filter
+
+# Konfigurasi Awal
+np.random.seed(42)
+
+def load_user_image(filename='foto1.jpeg'):
+    """Memuat citra asli yang disediakan user dalam grayscale."""
+    # PERBAIKAN: Menggunakan cv2.IMREAD_GRAYSCALE
+    image = cv2.imread(filename, cv2.IMREAD_GRAYSCALE) 
+    
+    if image is None:
+        print(f"\n[!] ERROR: File '{filename}' tidak ditemukan.")
+        print("    Pastikan Anda telah meletakkan 'foto1.jpeg' di direktori:")
+        print("    D:\\PERKULIAHAN\\Semester 4\\Pengelolahan Citra Digital\\minggu ke 5\\")
+        return None
+    
+    # Resize ke ukuran standar (misal 256x256) untuk konsistensi evaluasi
+    image = cv2.resize(image, (256, 256))
+    return image
+
+def add_noises(image):
+    """Menambahkan 3 variasi noise."""
+    row, col = image.shape
+    
+    # 1. Gaussian Noise
+    gauss = np.random.normal(0, 0.1**0.5, (row, col))
+    g_noisy = np.clip(image/255.0 + gauss, 0, 1)
+    
+    # 2. Salt & Pepper Noise
+    sp_noisy = image.copy()
+    prob = 0.05
+    thres = 1 - prob
+    for i in range(row):
+        for j in range(col):
+            rdn = np.random.random()
+            if rdn < prob: sp_noisy[i][j] = 0
+            elif rdn > thres: sp_noisy[i][j] = 255
+            
+    # 3. Speckle Noise
+    speckle = np.random.randn(row, col)
+    s_noisy = np.clip(image/255.0 + (image/255.0 * speckle * 0.2), 0, 1)
+    
+    return {
+        "Gaussian": (g_noisy * 255).astype(np.uint8),
+        "Salt-and-Pepper": sp_noisy,
+        "Speckle": (s_noisy * 255).astype(np.uint8)
+    }
+
+# --- Main Execution ---
+
+# 1. Muat Citra Asli 'foto1.jpeg'
+image = load_user_image('foto1.jpeg')
+
+# Lanjutkan hanya jika citra asli berhasil dimuat
+if image is not None:
+    # 2. Tambahkan Noise
+    noises = add_noises(image)
+
+    # 3. Konfigurasi Filter
+    filter_configs = [
+        ("Mean 3x3", lambda x: cv2.blur(x, (3, 3))),
+        ("Mean 5x5", lambda x: cv2.blur(x, (5, 5))),
+        ("Gaussian s=1", lambda x: cv2.GaussianBlur(x, (5, 5), 1)),
+        ("Gaussian s=2", lambda x: cv2.GaussianBlur(x, (5, 5), 2)),
+        ("Median 3x3", lambda x: cv2.medianBlur(x, 3)),
+        ("Median 5x5", lambda x: cv2.medianBlur(x, 5)),
+        ("Min 3x3", lambda x: minimum_filter(x, size=3))
+    ]
+
+    all_stats = []
+
+    for noise_name, noisy_img in noises.items():
+        # Buat figure baru untuk setiap jenis noise
+        fig = plt.figure(figsize=(20, 6))
+        fig.suptitle(f"Perbandingan Restorasi Citra - Noise: {noise_name}", fontsize=16)
+        
+        # Visualisasi Awal
+        plt.subplot(1, 9, 1); plt.imshow(image, cmap='gray'); plt.title("Original"); plt.axis('off')
+        plt.subplot(1, 9, 2); plt.imshow(noisy_img, cmap='gray'); plt.title(f"Noisy\n({noise_name})"); plt.axis('off')
+        
+        for i, (f_name, f_func) in enumerate(filter_configs):
+            start_t = time.time()
+            restored = f_func(noisy_img)
+            dt = (time.time() - start_t) * 1000 # ms
+            
+            # Hitung Metrik
+            p = psnr(image, restored)
+            m = mse(image, restored)
+            s = ssim(image, restored)
+            
+            all_stats.append({
+                "Noise": noise_name, "Filter": f_name, 
+                "PSNR": round(p, 2), "MSE": round(m, 2), "SSIM": round(s, 3), "Time(ms)": round(dt, 4)
+            })
+            
+            # Plotting hasil filter
+            plt.subplot(1, 9, i + 3)
+            plt.imshow(restored, cmap='gray')
+            plt.title(f"{f_name}\nPSNR:{p:.1f}"); plt.axis('off')
+        
+        plt.tight_layout(rect=[0, 0.03, 1, 0.95])
+        
+        # Simpan gambar perbandingan
+        plt.savefig(f"hasil_{noise_name.lower().replace('-', '_')}.jpeg", format="jpeg", dpi=100)
+        
+        # Tampilkan ke layar (Tutup jendela foto pertama agar lanjut ke foto kedua)
+        plt.show() 
+
+# 4. Save Table & Print ke Terminal
+    df = pd.DataFrame(all_stats)
+    df.to_csv("hasil_evaluasi_filter.csv", index=False)
+    
+    # --- TAMBAHAN UNTUK MENAMPILKAN TABEL DI TERMINAL ---
+    print("\n" + "="*80)
+    print("                 TABEL PERBANDINGAN METRIK EVALUASI FILTER")
+    print("="*80)
+    # Menampilkan seluruh isi tabel tanpa terpotong
+    print(df.to_string(index=False)) 
+    print("="*80 + "\n")
+
+    print("EVALUASI SELESAI.")
+    print("1. Citra asli berhasil dimuat dan diproses.")
+    print("2. Gambar perbandingan tersimpan di folder kerjamu.")
+    print("3. Data metrik tersimpan di: 'hasil_evaluasi_filter.csv'")
